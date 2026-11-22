@@ -346,9 +346,10 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
   </div>
 
   <!-- CREATE EVENT -->
-  <div class="sec-lbl">Create New Event</div>
-  <div class="card">
+  <div class="sec-lbl" id="form-lbl">Create New Event</div>
+  <div class="card" id="ev-form">
     <div class="card-title">Event Details</div>
+    <div id="edit-banner" style="display:none;font-size:11px;font-family:var(--fm);line-height:1.7;color:var(--gold2);background:#ffc4470d;border:1px solid var(--gold-dim);border-radius:10px;padding:10px 12px;margin-bottom:14px"></div>
     <div class="grid2">
       <div class="field"><label>Client Name *</label><input class="inp" id="f-client" list="dl-clients" autocomplete="off" placeholder="e.g. Sharma Family"/></div>
       <div class="field"><label>Event Name (optional)</label><input class="inp" id="f-event" placeholder="e.g. Wedding Reception"/></div>
@@ -365,7 +366,7 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
     </div>
     <div class="qchips" id="date-chips"></div>
     <div class="qchips" id="guest-chips"></div>
-    <div class="field"><label>Venue (Google Maps link preferred)</label><input class="inp" id="f-venue" list="dl-venues" autocomplete="off" placeholder="Paste Google Maps location link"/></div>
+    <div class="field"><label>Venue (Google Maps link preferred)</label><input class="inp" id="f-venue" list="dl-venues" autocomplete="off" placeholder="Paste Google Maps location link — or leave blank if not known yet"/></div>
     <div class="grid2">
       <div class="field">
         <label>Client Number *</label>
@@ -387,19 +388,21 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
       </div>
       <div class="toggle-hint">If YES, bartender will see non-alcoholic section to log items. If NO, section is hidden.</div>
     </div>
-    <div class="field">
+    <div class="field" id="menu-field">
       <label>Cocktail Menu Card (optional)</label>
       <div id="menu-slot" class="menu-slot" onclick="pickMenu()">
         <div class="ps-icon">🍸</div>
         <div class="ps-lbl">Tap to upload your menu card image<br/>Bartender gets a direct menu link on WhatsApp · Client sees “View Menu”</div>
       </div>
     </div>
-    <div class="field"><label>Bartender PIN (4–6 digits)</label>
+    <div class="field" id="pin-field"><label>Bartender PIN (4–6 digits)</label>
       <div style="display:grid;grid-template-columns:1fr auto;gap:8px"><input class="inp" id="f-pin" type="number" inputmode="numeric" placeholder="e.g. 2580" style="letter-spacing:6px;font-size:18px"/>
-      <button type="button" class="qc" style="padding:0 16px;font-size:12px" onclick="genPin()">🎲 Generate</button></div></div>
+      <button type="button" class="qc" id="pin-gen" style="padding:0 16px;font-size:12px" onclick="genPin()">🎲 Generate</button></div>
+      <div id="pin-note" style="display:none;font-size:10px;color:var(--t3);font-family:var(--fm);margin-top:6px">🔒 PIN and links stay the same, so the links already shared keep working.</div></div>
     <div style="height:4px"></div>
-    <button class="btn btn-gold" onclick="createNewEvent()">✦ Create Event + Send WhatsApp</button>
-    <button class="btn btn-ghost" onclick="clearForm()">Clear Form</button>
+    <button class="btn btn-gold" id="btn-create" onclick="createNewEvent()">✦ Create Event + Send WhatsApp</button>
+    <button class="btn btn-ghost" id="btn-clear" onclick="clearForm()">Clear Form</button>
+    <button class="btn btn-ghost" id="btn-cancel-edit" onclick="cancelEvEdit()" style="display:none">✕ Cancel Edit</button>
   </div>
 
   <!-- ANALYTICS + EXPORT -->
@@ -428,8 +431,9 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
 <div class="modal-bg" id="modal" onclick="if(event.target===this)closeModal()">
   <div class="modal">
     <div class="modal-handle"></div>
-    <div style="font-family:var(--fh);font-size:26px;font-weight:700;margin-bottom:4px;color:var(--gold2)">Event Created ✦</div>
+    <div style="font-family:var(--fh);font-size:26px;font-weight:700;margin-bottom:4px;color:var(--gold2)" id="modal-title">Event Created ✦</div>
     <div style="font-size:13px;color:var(--t3);margin-bottom:20px;font-family:var(--fm)" id="modal-sub">Links ready to share</div>
+    <div id="modal-chg" style="display:none;font-size:11px;font-family:var(--fm);line-height:1.8;color:var(--t2);background:#ffc4470d;border:1px solid var(--gold-dim);border-radius:10px;padding:10px 12px;margin:-8px 0 16px"></div>
     <div class="pin-display">
       <div>
         <div style="font-size:9px;color:var(--t3);font-family:var(--fm);letter-spacing:.08em;text-transform:uppercase">Bartender PIN</div>
@@ -790,14 +794,30 @@ window.copyText=copyText;
 window.copyLink=function(type){copyText(type==='bar'?gid('modal-bar-url').textContent:gid('modal-cust-url').textContent);}
 window.barLink=barLink;window.custLink=custLink;
 
+// ---- "UPDATED" header for resent messages after an edit ----
+function chgVal(c){
+  if(c.k==='event_date') return fmtDate(c.to);
+  if(c.k==='non_alc') return c.to?'Rebelz is supplying':'Client is bringing';
+  if(c.k==='client_wa'||c.k==='owner_wa') return '+91 '+c.to;
+  if(c.k==='venue') return c.to||'will be shared soon';
+  return c.to||'—';
+}
+function updHeader(forClient){
+  const ch=(modalEv&&modalEv._changes)||[];
+  if(!ch.length) return '';
+  const list=forClient?ch.filter(c=>['event_name','event_date','guests','venue','owner_wa','client_name'].includes(c.k)):ch;
+  if(forClient&&!list.length) return '';
+  return `🔁 *UPDATED DETAILS*\n${list.map(c=>`• ${c.l}: ${chgVal(c)}`).join('\n')}\n_Please follow this message — the earlier one is outdated._\n\n`;
+}
 window.waShare=function(type){
   if(!modalEv)return;
   let msg,phone;
+  const upd=!!(modalEv._changes&&modalEv._changes.length);
   if(type==='bar'){
-    msg=`🍸 *REBELZ BARTENDING SERVICES*\n✦ Think of Party, Think of Us ✦\n\n*━━━ NEW EVENT ASSIGNED ━━━*\n\nHi team 👋 Here are your full details for this event. Please read everything before you reach the venue.\n\n📋 *EVENT DETAILS*\n• Event: ${modalEv.event_name}\n• Client: ${modalEv.client_name}\n• Client Contact: +91 ${modalEv.client_wa||'—'}\n• Date: ${fmtDate(modalEv.event_date)}\n• City: ${modalEv.city||'—'}\n• Guests: ${modalEv.guests||'—'}\n• Venue: ${modalEv.venue||'—'}\n\n🥤 *MIXERS / SOFT DRINKS:* ${modalEv.non_alc?'Rebelz is supplying — you will log these in your panel.':"Client is bringing their own — you don't log these."}\n\n🍹 *COCKTAIL MENU:* ${modalEv.menu_img?`Menu card is ready 👇\n📋 ${menuLink(modalEv.id)}\nReview it and prepare garnishes, syrups & fruits *before* you leave for the venue. Serve as per the menu.`:'No fixed menu card shared for this event.'}\n\n🔐 *YOUR PIN:* ${modalEv.bartender_pin}\n\n🔗 *YOUR PANEL LINK:*\n${barLink(modalEv.id)}\n\n*━━━ WHAT TO DO (step by step) ━━━*\n1️⃣ Open the link above on your phone\n2️⃣ Enter your PIN: *${modalEv.bartender_pin}*${modalEv.menu_img?' → check the menu card → tap *Menu Reviewed ✅*':''}\n3️⃣ STEP 1 — Add your TEAM (leader + every bartender working today)\n4️⃣ STEP 2 — Add OPENING STOCK: every bottle/brand the client gave, with correct counts${modalEv.non_alc?' + the non-alcoholic items Rebelz supplied':''}\n5️⃣ Take 2 opening photos (venue + bar counter with team)\n6️⃣ Tap *Confirm — Go Live* → the client's live tracker starts\n7️⃣ DURING the event: tap *Consumed* each time a bottle finishes · use *+Add Bottles* if the client gives more\n8️⃣ AT THE END: tap *Close Event* → enter open bottles + ml left → add 3 closing photos → final report auto-sends\n\n⚠️ Keep every count accurate — the client sees the stock live on their phone.\n\n_Rebelz Bartending Services_\nVijayawada · Hyderabad · Visakhapatnam`;
+    msg=`🍸 *REBELZ BARTENDING SERVICES*\n✦ Think of Party, Think of Us ✦\n\n${updHeader(false)}*━━━ ${upd?'EVENT UPDATED':'NEW EVENT ASSIGNED'} ━━━*\n\nHi team 👋 Here are your full details for this event. Please read everything before you reach the venue.\n\n📋 *EVENT DETAILS*\n• Event: ${modalEv.event_name}\n• Client: ${modalEv.client_name}\n• Client Contact: +91 ${modalEv.client_wa||'—'}\n• Date: ${fmtDate(modalEv.event_date)}\n• City: ${modalEv.city||'—'}\n• Guests: ${modalEv.guests||'—'}\n• Venue: ${modalEv.venue||'📍 Location will be shared soon'}\n\n🥤 *MIXERS / SOFT DRINKS:* ${modalEv.non_alc?'Rebelz is supplying — you will log these in your panel.':"Client is bringing their own — you don't log these."}\n\n🍹 *COCKTAIL MENU:* ${modalEv.menu_img?`Menu card is ready 👇\n📋 ${menuLink(modalEv.id)}\nReview it and prepare garnishes, syrups & fruits *before* you leave for the venue. Serve as per the menu.`:'No fixed menu card shared for this event.'}\n\n🔐 *YOUR PIN:* ${modalEv.bartender_pin}\n\n🔗 *YOUR PANEL LINK:*\n${barLink(modalEv.id)}\n\n*━━━ WHAT TO DO (step by step) ━━━*\n1️⃣ Open the link above on your phone\n2️⃣ Enter your PIN: *${modalEv.bartender_pin}*${modalEv.menu_img?' → check the menu card → tap *Menu Reviewed ✅*':''}\n3️⃣ STEP 1 — Add your TEAM (leader + every bartender working today)\n4️⃣ STEP 2 — Add OPENING STOCK: every bottle/brand the client gave, with correct counts${modalEv.non_alc?' + the non-alcoholic items Rebelz supplied':''}\n5️⃣ Take 2 opening photos (venue + bar counter with team)\n6️⃣ Tap *Confirm — Go Live* → the client's live tracker starts\n7️⃣ DURING the event: tap *Consumed* each time a bottle finishes · use *+Add Bottles* if the client gives more\n8️⃣ AT THE END: tap *Close Event* → enter open bottles + ml left → add 3 closing photos → final report auto-sends\n\n⚠️ Keep every count accurate — the client sees the stock live on their phone.\n\n_Rebelz Bartending Services_\nVijayawada · Hyderabad · Visakhapatnam`;
     phone='91'+(modalEv.owner_wa||'').replace(/\D/g,'').slice(-10);
   } else {
-    msg=`Hello! 🍸\n\nYour *live alcohol tracker* for *${modalEv.event_name}* is ready!\n\n🍸 *Your Bartender Contact:*\n📞 +91 ${modalEv.owner_wa||'—'}\n_(For any bar requirement during the event)_\n\nTrack your bottles live:\n${custLink(modalEv.id)}${modalEv.menu_img?'\n\n🍹 Your cocktail menu is also available in the tracker — tap *View Cocktail Menu*.':''}\n\n_Rebelz Bartending Services_\n✦ Think of Party, Think of Us ✦`;
+    msg=`Hello! 🍸\n\n${updHeader(true)}Your *live alcohol tracker* for *${modalEv.event_name}* is ready!\n\n🍸 *Your Bartender Contact:*\n📞 +91 ${modalEv.owner_wa||'—'}\n_(For any bar requirement during the event)_\n\nTrack your bottles live:\n${custLink(modalEv.id)}${modalEv.menu_img?'\n\n🍹 Your cocktail menu is also available in the tracker — tap *View Cocktail Menu*.':''}\n\n_Rebelz Bartending Services_\n✦ Think of Party, Think of Us ✦`;
     phone='91'+(modalEv.client_wa||'').replace(/\D/g,'').slice(-10);
   }
   window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(msg),'_blank');
@@ -819,6 +839,7 @@ window.clearForm=function(){
 };
 
 window.createNewEvent=function(){
+  if(editEvId) return saveEvEdit();
   const client=gid('f-client').value.trim();
   let evName=gid('f-event').value.trim();
   const date=gid('f-date').value;
@@ -840,11 +861,90 @@ window.createNewEvent=function(){
     menu_img:menuImg||null,
     log:[{msg:'Event created',time:nowISO()}],created_at:nowISO()
   };
-  saveEvent(ev);showModal(ev);window.clearForm();toast('Event created!');
+  saveEvent(ev);showModal(ev,'new');window.clearForm();toast('Event created!');
 };
 
-function showModal(ev){
+// ===== EDIT EVENT (before the bartender goes Live) =====
+// Super Admin + City Admin (own city). Locked once status is live/closed.
+// Event ID, PIN and links never change, so links already shared keep working.
+let editEvId=null;
+const EDIT_FIELDS=[['client_name','Client'],['event_name','Event'],['event_date','Date'],['city','City'],['guests','Guests'],['venue','Venue location'],['client_wa','Client number'],['owner_wa','Bartender number'],['non_alc','Mixers / soft drinks']];
+function canEdit(ev){return !!ev&&(ev.status||'setup')==='setup'&&(isSuper()||(ME&&ev.city===ME.city));}
+function setEditUI(on,ev){
+  gid('form-lbl').textContent=on?'Edit Event':'Create New Event';
+  gid('ev-form').style.borderColor=on?'var(--gold)':'';
+  const b=gid('edit-banner');
+  b.style.display=on?'':'none';
+  if(on) b.innerHTML=`✏️ Editing <strong>${escA(ev.event_name)}</strong> · ${escA(ev.client_name)}<br/>Change what's wrong, then tap <strong>Save Changes</strong> and resend to bartender / client.`;
+  gid('menu-field').style.display=on?'none':'';
+  gid('pin-gen').style.display=on?'none':'';
+  gid('pin-note').style.display=on?'':'none';
+  gid('f-pin').disabled=on;
+  gid('btn-create').textContent=on?'💾 Save Changes + Resend WhatsApp':'✦ Create Event + Send WhatsApp';
+  gid('btn-clear').style.display=on?'none':'';
+  gid('btn-cancel-edit').style.display=on?'':'none';
+  gid('client-hint').style.display='none';
+}
+window.editEvt=function(id){
+  const ev=ALL_EVENTS.find(e=>e.id===id); if(!ev) return;
+  if((ev.status||'setup')!=='setup'){toast('🔒 Bartender has gone Live — editing is locked');return;}
+  if(!canEdit(ev)){toast('You can only edit events of your city');return;}
+  window.clearForm();
+  editEvId=id;
+  gid('f-client').value=ev.client_name||'';
+  gid('f-event').value=ev.event_name||'';
+  gid('f-date').value=ev.event_date||'';
+  if(ev.city&&[...gid('f-city').options].some(o=>o.value===ev.city)) gid('f-city').value=ev.city;
+  gid('f-guests').value=ev.guests||'';
+  gid('f-venue').value=ev.venue||'';
+  gid('f-cwa').value=digits10(ev.client_wa);
+  gid('f-owa').value=digits10(ev.owner_wa);
+  gid('f-pin').value=ev.bartender_pin||'';
+  window.setNonAlc(ev.non_alc!==false);
+  setEditUI(true,ev); renderDateChips();
+  gid('form-lbl').scrollIntoView({behavior:'smooth',block:'start'});
+  if(!ev.venue) setTimeout(()=>gid('f-venue').focus(),500);
+};
+window.cancelEvEdit=function(){
+  editEvId=null; setEditUI(false); window.clearForm();
+  if(ME&&!isSuper()) gid('f-city').value=ME.city;
+};
+function saveEvEdit(){
+  const old=ALL_EVENTS.find(e=>e.id===editEvId);
+  if(!old){toast('Event not found');window.cancelEvEdit();return;}
+  if((old.status||'setup')!=='setup'){toast('🔒 Bartender went Live — changes not saved');window.cancelEvEdit();return;}
+  const client=gid('f-client').value.trim();
+  let evName=gid('f-event').value.trim();
+  const date=gid('f-date').value;
+  if(!client){toast('Enter client name');gid('f-client').focus();return;}
+  if(!evName)evName=client+"'s Event";
+  if(!date){toast('Select a date');return;}
+  const cwa=gid('f-cwa').value.replace(/\D/g,'').slice(-10);
+  const owa=gid('f-owa').value.replace(/\D/g,'').slice(-10);
+  if(cwa.length!==10){toast('Enter valid 10-digit Client Number');gid('f-cwa').focus();return;}
+  if(owa.length!==10){toast('Enter valid 10-digit Bartender WhatsApp');gid('f-owa').focus();return;}
+  const nv={client_name:client,event_name:evName,event_date:date,city:gid('f-city').value,
+    guests:gid('f-guests').value.trim(),venue:gid('f-venue').value.trim(),client_wa:cwa,owner_wa:owa,non_alc:nonAlc};
+  const norm=v=>v==null?'':String(v);
+  const changes=EDIT_FIELDS.filter(([k])=>norm(old[k])!==norm(nv[k])).map(([k,l])=>({k,l,from:old[k]==null?'':old[k],to:nv[k]}));
+  if(!changes.length){toast('No changes made');return;}
+  const by=(ME&&ME.name)||'Admin', at=nowISO();
+  const prev=Array.isArray(old.edits)?old.edits:Object.values(old.edits||{});
+  const edits=prev.concat([{at,by,fields:changes.map(c=>c.l)}]).slice(-20);
+  update(ref(db,'events/'+old.id),Object.assign({},nv,{edits,edited_at:at,edited_by:by}))
+    .catch(e=>toast('Could not save changes — '+((e&&e.code)||'check connection'),4000));
+  const ev=Object.assign({},old,nv,{edits,edited_at:at,edited_by:by,_changes:changes});
+  editEvId=null; setEditUI(false); window.clearForm();
+  if(ME&&!isSuper()) gid('f-city').value=ME.city;
+  showModal(ev,'edit'); toast('Changes saved ✓ — now resend');
+}
+
+function showModal(ev,mode){
   modalEv=ev;
+  gid('modal-title').textContent=mode==='new'?'Event Created ✦':mode==='edit'?'Event Updated 🔁':'Links & Resend ✦';
+  const ch=ev._changes||[], box=gid('modal-chg');
+  box.style.display=ch.length?'':'none';
+  box.innerHTML=ch.length?'<strong style="color:var(--gold2)">What changed</strong><br/>'+ch.map(c=>'• '+c.l+': '+escA(chgVal(c))).join('<br/>')+'<br/><span style="color:var(--t3)">Tap “Send on WhatsApp” below to resend the full updated message.</span>':'';
   gid('modal-sub').textContent=ev.event_name+' · '+ev.client_name;
   gid('modal-pin').textContent=ev.bartender_pin;
   gid('modal-bar-url').textContent=barLink(ev.id);
@@ -1223,8 +1323,11 @@ function renderList(){
       ${ev.menu_img?`<div style="font-size:10px;font-family:var(--fm);margin-bottom:${ev.team?'6px':'12px'};padding:8px;background:var(--s2);border-radius:8px">📋 Menu: ${menuStatusHTML(ev)}</div>`:''}
       ${ev.team?`<div style="font-size:10px;font-family:var(--fm);color:var(--gold2);margin-bottom:12px;padding:8px;background:#ffc4470d;border:0.5px solid var(--gold-dim);border-radius:8px">👥 Lead: <strong>${ev.team.leader}</strong> · ${ev.team.count} bartender${ev.team.count>1?'s':''} — ${(ev.team.members||[]).join(', ')}</div>`:''}
       ${returnsStatusHTML(ev)}
+      ${(!ev.venue&&(ev.status||'setup')==='setup')?`<div style="font-size:10px;font-family:var(--fm);color:var(--amb);margin:-6px 0 12px;padding:8px;background:#ffc4470d;border:0.5px solid #ffc44755;border-radius:8px">📍 Location pending — tap ✏️ Edit to add it and resend</div>`:''}
+      ${ev.edited_at?`<div style="font-size:9px;font-family:var(--fm);color:var(--t4);margin:-6px 0 10px">✏️ Edited by ${escA(ev.edited_by||'Admin')} · ${fmtDT(ev.edited_at)}${(ev.status||'setup')!=='setup'?' · 🔒 locked (live)':''}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap">
-        <button class="btn btn-ghost btn-sm" onclick="showModalById('${ev.id}')">🔗 Links</button>
+        ${canEdit(ev)?`<button class="btn btn-ghost btn-sm" onclick="editEvt('${ev.id}')" style="color:var(--gold);border-color:var(--gold)">✏️ Edit</button>`:''}
+        <button class="btn btn-ghost btn-sm" onclick="showModalById('${ev.id}')">📲 Links / Resend</button>
         <button class="btn btn-ghost btn-sm" onclick="copyText(barLink('${ev.id}'))">Copy Bartender</button>
         <button class="btn btn-ghost btn-sm" onclick="copyText(custLink('${ev.id}'))">Copy Client</button>
         <button class="btn btn-ghost btn-sm" onclick="openMenuModal('${ev.id}')" style="color:var(--gold2);border-color:var(--gold-dim)">📋 ${ev.menu_img?'Menu':'+ Menu'}</button>
@@ -1316,7 +1419,7 @@ function rbzBack(){
   if(gid('login-gate').style.display!=='none') return false;
   const close={'staff-modal':window.closeStaff,'modal':window.closeModal,'ph-modal':window.closePhModal,'mn-modal':window.closeMenuModal,'fb-modal':window.closeFbModal,'an-modal':window.closeAnalytics};
   const open=[...document.querySelectorAll('.modal-bg.open')];
-  if(!open.length) return false;
+  if(!open.length){ if(editEvId){ window.cancelEvEdit(); return true; } return false; }
   const m=open[open.length-1];
   if(close[m.id]) close[m.id](); else m.classList.remove('open');
   return true;
