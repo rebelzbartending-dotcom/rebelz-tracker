@@ -308,6 +308,18 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
   </div>
 </div>
 
+<!-- ===== FEATURE CONTROL (Super Admin only) ===== -->
+<!-- Every new update goes live city by city. Tick = that city gets it. -->
+<div class="modal-bg" id="feat-modal" onclick="if(event.target===this)closeFeatures()">
+  <div class="modal">
+    <div class="modal-handle"></div>
+    <div style="font-family:var(--fh);font-size:24px;font-weight:700;color:var(--gold2);margin-bottom:2px">Feature Control ✦</div>
+    <div style="font-size:11px;color:var(--t3);font-family:var(--fm);margin-bottom:18px;line-height:1.7">Tick a city to switch a new feature ON for it. Untick to go back to the old way instantly. Only Super Admin sees this.</div>
+    <div id="feat-list"></div>
+    <button class="btn btn-ghost" onclick="closeFeatures()" style="margin-top:14px">Close</button>
+  </div>
+</div>
+
 <div class="hdr">
   <div class="hdr-inner">
     <div class="brand-wrap">
@@ -322,6 +334,7 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
       <div class="sync-txt" id="sync-txt">Connecting</div>
     </div>
     <button id="staff-btn" onclick="openStaff()" style="display:none;margin-left:10px;background:none;border:0.5px solid var(--gold-dim);color:var(--gold2);font-family:var(--fm);font-size:10px;letter-spacing:.05em;padding:6px 12px;border-radius:8px;cursor:pointer">👥 Staff</button>
+    <button id="feat-btn" onclick="openFeatures()" style="display:none;margin-left:10px;background:none;border:0.5px solid var(--gold-dim);color:var(--gold2);font-family:var(--fm);font-size:10px;letter-spacing:.05em;padding:6px 12px;border-radius:8px;cursor:pointer">⚙️ Features</button>
     <button id="logout-btn" onclick="doLogout()" style="display:none;margin-left:10px;background:none;border:0.5px solid var(--gold-dim);color:var(--gold2);font-family:var(--fm);font-size:10px;letter-spacing:.05em;padding:6px 12px;border-radius:8px;cursor:pointer">Logout</button>
   </div>
   <div class="page-tag" id="page-tag">Admin Control Panel</div>
@@ -606,7 +619,59 @@ function startListeners(){
     feedbackData=snap.val()||{};
     renderList();
   });
+  onValue(ref(db,'features'),(snap)=>{
+    FEAT=snap.val()||{};
+    if(gid('feat-modal').classList.contains('open')) renderFeatures();
+    document.dispatchEvent(new Event('rbz-features'));
+  });
 }
+
+// ===== FEATURE CONTROL (city-wise rollout) =====
+// Rule from 6 Dec 2026: every NEW feature goes live in Vijayawada only.
+// Hyderabad / Visakhapatnam / Others get it only when Super Admin ticks it.
+// Add every future feature here — it appears as a new row automatically.
+const FEAT_CITIES=['Vijayawada','Hyderabad','Visakhapatnam','Others'];
+const FEATURE_LIST=[
+  {key:'multiContact',   label:'Planner + Team Leader contacts', hint:'Extra WhatsApp numbers on Create Event'},
+  {key:'sendPanel',      label:'Send Messages panel',           hint:'One WhatsApp button per person, ✅ when sent'},
+  {key:'tlMode',         label:'Team Leader mode',              hint:'Team leader can view + correct, no closing submit'},
+  {key:'plannerFeedback',label:'Planner feedback',              hint:'Planner gives own rating · Excel "Given by"'}
+];
+let FEAT={};
+// Is a feature ON for this city? Not set yet -> ON only for Vijayawada.
+function feat(key,city){
+  const f=FEAT[key];
+  if(f && typeof f[city]==='boolean') return f[city];
+  return city==='Vijayawada';
+}
+window.rbzFeat=feat;
+function renderFeatures(){
+  gid('feat-list').innerHTML=FEATURE_LIST.map(f=>`
+    <div class="ev-card" style="padding:14px">
+      <div style="font-size:14px;font-weight:700;color:var(--t1)">${f.label}</div>
+      <div style="font-size:10px;color:var(--t3);font-family:var(--fm);margin:3px 0 12px">${f.hint}</div>
+      <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px">
+        ${FEAT_CITIES.map(c=>{const on=feat(f.key,c);return `
+          <div onclick="toggleFeature('${f.key}','${c}')" style="cursor:pointer;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;border:1px solid ${on?'var(--grn)':'var(--b2)'};background:${on?'#c6f43214':'transparent'}">
+            <span style="font-size:16px">${on?'✅':'⬜'}</span>
+            <span style="font-size:12px;font-family:var(--fm);color:${on?'var(--t1)':'var(--t3)'}">${c}</span>
+          </div>`;}).join('')}
+      </div>
+    </div>`).join('');
+}
+window.openFeatures=function(){ if(!isSuper()) return; renderFeatures(); gid('feat-modal').classList.add('open'); };
+window.closeFeatures=function(){ gid('feat-modal').classList.remove('open'); };
+window.toggleFeature=function(key,city){
+  if(!isSuper()) return;
+  const on=!feat(key,city);
+  const f=FEATURE_LIST.find(x=>x.key===key);
+  if(!confirm((on?'Switch ON':'Switch OFF')+' "'+(f?f.label:key)+'" for '+city+'?')) return;
+  // Save all cities together, so the default (Vijayawada only) is locked in the database
+  const row={}; FEAT_CITIES.forEach(c=>row[c]=feat(key,c)); row[city]=on;
+  set(ref(db,'features/'+key),row)
+    .then(()=>toast((on?'ON':'OFF')+' for '+city+' ✓'))
+    .catch(()=>toast('Not saved — check Firebase rules for "features"'));
+};
 
 // ===== ADMIN AUTHENTICATION =====
 // Each admin logs in with a username + password. The username maps to a
@@ -664,12 +729,14 @@ function applyRole(){
     tag.textContent='Super Admin · All Cities';
     gid('city-scope').style.display='';
     gid('staff-btn').style.display='';
+    gid('feat-btn').style.display='';
     fc.disabled=false;
     scopeCity='all';
   } else {
     tag.textContent=ME.city+' Admin'+(ME.name?' · '+ME.name:'');
     gid('city-scope').style.display='none';
     gid('staff-btn').style.display='none';
+    gid('feat-btn').style.display='none';
     fc.value=ME.city; fc.disabled=true;
     scopeCity=ME.city;
   }
