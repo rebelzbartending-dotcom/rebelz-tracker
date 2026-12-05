@@ -392,6 +392,21 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
     </div>
     <div class="qlbl" id="bt-lbl" style="display:none">Recent bartenders — tap to fill</div>
     <div class="qchips" id="bt-chips"></div>
+    <!-- EXTRA CONTACTS (feature: multiContact — city-wise) -->
+    <div id="extra-contacts" style="display:none;border:1px dashed var(--gold-dim);border-radius:12px;padding:12px 12px 2px;margin-bottom:14px">
+      <div style="font-size:10px;color:var(--gold2);font-family:var(--fm);letter-spacing:.06em;margin-bottom:10px">➕ EXTRA CONTACTS (optional)</div>
+      <div class="grid2">
+        <div class="field"><label>Planner / Caterer Name</label><input class="inp" id="f-pname" placeholder="e.g. Sai Caterers"/></div>
+        <div class="field"><label>Planner / Caterer WhatsApp</label>
+          <div class="phone-wrap"><div class="phone-prefix">+91</div><input class="phone-inp" id="f-pwa" type="tel" inputmode="numeric" placeholder="98765 43210"/></div></div>
+      </div>
+      <div class="grid2">
+        <div class="field"><label>Supervisor Name</label><input class="inp" id="f-sname" placeholder="e.g. Ravi"/></div>
+        <div class="field"><label>Supervisor WhatsApp</label>
+          <div class="phone-wrap"><div class="phone-prefix">+91</div><input class="phone-inp" id="f-swa" type="tel" inputmode="numeric" placeholder="98765 43210"/></div></div>
+      </div>
+      <div style="font-size:10px;color:var(--t3);font-family:var(--fm);margin:-4px 0 10px;line-height:1.6">Planner sees the same live tracker as the client. Supervisor watches the bartender panel live and sends corrections.</div>
+    </div>
     <datalist id="dl-clients"></datalist><datalist id="dl-venues"></datalist>
     <div class="field">
       <label>Non-Alcoholic Beverages from Rebelz?</label>
@@ -470,6 +485,11 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
         <button class="lbtn lbtn-wa" onclick="waShare('cust')">Send on WhatsApp</button>
       </div>
     </div>
+    <!-- SEND MESSAGES PANEL (feature: sendPanel — city-wise) -->
+    <div id="send-panel" style="display:none;margin-bottom:16px">
+      <div class="link-lbl" style="margin-bottom:8px">📲 Send Messages — one tap per person</div>
+      <div id="send-list" style="display:grid;gap:8px"></div>
+    </div>
     <div style="background:var(--s2);border-radius:10px;padding:12px 14px;font-size:11px;color:var(--t3);font-family:var(--fm);line-height:1.8;margin-bottom:16px;border:0.5px solid var(--b1)">
       Bartender → opens link → enters PIN → sets stock → tracks live<br/>
       Customer → opens link → sees live tracker → gives feedback after closing
@@ -543,7 +563,7 @@ const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
 const auth = getAuth(app);
 
-let EVENTS=[], ALL_EVENTS=[], modalEv=null, feedbackData={};
+let EVENTS=[], ALL_EVENTS=[], modalEv=null, feedbackData={}, plannerFb={};
 let ME=null, scopeCity='all';   // logged-in staff profile + city being viewed
 let menuImg=null;                 // uploaded cocktail menu card (base64)
 let curFilter='all', searchText='';  // event search + filter state
@@ -619,6 +639,8 @@ function startListeners(){
     feedbackData=snap.val()||{};
     renderList();
   });
+  // Planner feedback is kept separately so it never replaces the client's
+  onValue(ref(db,'feedback_planner'),(snap)=>{ plannerFb=snap.val()||{}; },()=>{});
   onValue(ref(db,'features'),(snap)=>{
     FEAT=snap.val()||{};
     if(gid('feat-modal').classList.contains('open')) renderFeatures();
@@ -632,9 +654,9 @@ function startListeners(){
 // Add every future feature here — it appears as a new row automatically.
 const FEAT_CITIES=['Vijayawada','Hyderabad','Visakhapatnam','Others'];
 const FEATURE_LIST=[
-  {key:'multiContact',   label:'Planner + Team Leader contacts', hint:'Extra WhatsApp numbers on Create Event'},
+  {key:'multiContact',   label:'Planner + Supervisor contacts', hint:'Extra WhatsApp numbers on Create Event'},
   {key:'sendPanel',      label:'Send Messages panel',           hint:'One WhatsApp button per person, ✅ when sent'},
-  {key:'tlMode',         label:'Team Leader mode',              hint:'Team leader can view + correct, no closing submit'},
+  {key:'tlMode',         label:'Supervisor mode',               hint:'Supervisor watches live + sends corrections to senior bartender'},
   {key:'plannerFeedback',label:'Planner feedback',              hint:'Planner gives own rating · Excel "Given by"'}
 ];
 let FEAT={};
@@ -744,7 +766,7 @@ function applyRole(){
 }
 function applyScope(){
   EVENTS = scopeCity==='all' ? ALL_EVENTS.slice() : ALL_EVENTS.filter(e=>(e.city||'')===scopeCity);
-  renderList(); updateStats(); renderSmart();
+  renderList(); updateStats(); renderSmart(); updExtraContacts();
 }
 window.setCity=function(c){
   if(!isSuper()) return;
@@ -865,7 +887,7 @@ window.barLink=barLink;window.custLink=custLink;
 function chgVal(c){
   if(c.k==='event_date') return fmtDate(c.to);
   if(c.k==='non_alc') return c.to?'Rebelz is supplying':'Client is bringing';
-  if(c.k==='client_wa'||c.k==='owner_wa') return '+91 '+c.to;
+  if(c.k==='client_wa'||c.k==='owner_wa'||c.k==='planner_wa'||c.k==='sup_wa') return c.to?'+91 '+c.to:'removed';
   if(c.k==='venue') return c.to||'will be shared soon';
   return c.to||'—';
 }
@@ -887,8 +909,63 @@ window.waShare=function(type){
     msg=`Hello! 🍸\n\n${updHeader(true)}Your *live alcohol tracker* for *${modalEv.event_name}* is ready!\n\n🍸 *Your Bartender Contact:*\n📞 +91 ${modalEv.owner_wa||'—'}\n_(For any bar requirement during the event)_\n\nTrack your bottles live:\n${custLink(modalEv.id)}${modalEv.menu_img?'\n\n🍹 Your cocktail menu is also available in the tracker — tap *View Cocktail Menu*.':''}\n\n_Rebelz Bartending Services_\n✦ Think of Party, Think of Us ✦`;
     phone='91'+(modalEv.client_wa||'').replace(/\D/g,'').slice(-10);
   }
+  if(type==='planner'){
+    msg=`Hello${modalEv.planner_name?' '+modalEv.planner_name:''}! 🍸\n\n${updHeader(true)}The *live alcohol tracker* for *${modalEv.event_name}* (${modalEv.client_name} · ${fmtDate(modalEv.event_date)}) is ready — you can follow the bar live, same as the client.\n\n🍸 *Bartender Contact:*\n📞 +91 ${modalEv.owner_wa||'—'}\n\nTrack live:\n${custLink(modalEv.id)}&who=planner${modalEv.menu_img?'\n\n🍹 The cocktail menu is in the tracker — tap *View Cocktail Menu*.':''}\n\n_Rebelz Bartending Services_\n✦ Think of Party, Think of Us ✦`;
+    phone='91'+digits10(modalEv.planner_wa);
+  }
+  if(type==='sup'){
+    msg=`🍸 *REBELZ BARTENDING SERVICES*\n\n${updHeader(false)}*━━━ SUPERVISOR — ${modalEv.event_name} ━━━*\n\nHi${modalEv.sup_name?' '+modalEv.sup_name:''} 👋 You are supervising this event.\n\n• Client: ${modalEv.client_name}\n• Date: ${fmtDate(modalEv.event_date)}\n• City: ${modalEv.city||'—'}\n• Venue: ${modalEv.venue||'📍 Location will be shared soon'}\n• Senior Bartender: +91 ${modalEv.owner_wa||'—'}\n\n🔐 *PIN:* ${modalEv.bartender_pin}\n🔗 *SUPERVISOR LINK:*\n${barLink(modalEv.id)}&role=sup\n\nYou can see stock, consumption, team & photos live. If something is wrong, tap *Send Correction* — it pops up on the senior bartender's screen.\n\n_Rebelz Bartending Services_`;
+    phone='91'+digits10(modalEv.sup_wa);
+  }
   window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(msg),'_blank');
+  // remember who was messaged (Send Messages panel ticks)
+  if(modalEv.id){ const at=nowISO(); modalEv.wa_sent=Object.assign({},modalEv.wa_sent,{[type]:at});
+    update(ref(db,'events/'+modalEv.id+'/wa_sent'),{[type]:at}).catch(()=>{}); renderSendPanel(); }
 };
+
+// ===== SEND MESSAGES PANEL (feature: sendPanel) =====
+// Supervisor button stays hidden until the bartender page supports
+// supervisor mode (Step 2) — otherwise he would get full bartender control.
+const SUP_PAGE_READY=false;
+function renderSendPanel(){
+  const ev=modalEv; if(!ev) return;
+  const on=feat('sendPanel',ev.city||'Others');
+  gid('send-panel').style.display=on?'':'none';
+  document.querySelectorAll('#modal .lbtn-wa').forEach(b=>b.style.display=on?'none':'');
+  if(!on) return;
+  const sent=ev.wa_sent||{};
+  const rows=[['cust','👤 Client',ev.client_name,ev.client_wa]];
+  if(ev.planner_wa) rows.push(['planner','🗂️ Planner / Caterer',ev.planner_name,ev.planner_wa]);
+  rows.push(['bar','🍸 Senior Bartender','',ev.owner_wa]);
+  if(ev.sup_wa) rows.push(['sup','🧭 Supervisor',ev.sup_name,ev.sup_wa]);
+  gid('send-list').innerHTML=rows.map(([t,lbl,nm,wa])=>{
+    const s=sent[t], wait=(t==='sup'&&!SUP_PAGE_READY);
+    return `<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid ${s?'var(--grn)':'var(--b2)'};background:${s?'#c6f43210':'var(--s2)'}">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:13px;font-weight:700;color:var(--t1)">${lbl}${nm?' · '+escA(nm):''}</div>
+        <div style="font-size:10px;color:var(--t3);font-family:var(--fm)">+91 ${escA(wa||'—')}${s?' · ✅ sent '+fmtDT(s):''}${wait?' · link comes in next update':''}</div>
+      </div>
+      ${wait?'':`<button class="lbtn lbtn-wa" style="display:inline-block" onclick="waShare('${t}')">${s?'Resend':'Send'}</button>`}
+    </div>`;}).join('');
+}
+
+// ===== EXTRA CONTACTS (feature: multiContact) =====
+function formCity(){return gid('f-city').value||'Others';}
+function updExtraContacts(){
+  const on=feat('multiContact',formCity());
+  gid('extra-contacts').style.display=on?'':'none';
+}
+gid('f-city').addEventListener('change',updExtraContacts);
+document.addEventListener('rbz-features',()=>{updExtraContacts(); if(gid('modal').classList.contains('open')) renderSendPanel();});
+['f-pwa','f-swa'].forEach(id=>gid(id).addEventListener('input',function(){const d=digits10(this.value);if(this.value!==d)this.value=d;}));
+// Reads the extra contacts from the form. Returns null if a number is wrong.
+function readExtra(){
+  if(!feat('multiContact',formCity())) return {};
+  const pwa=digits10(gid('f-pwa').value), swa=digits10(gid('f-swa').value);
+  if(pwa && pwa.length!==10){toast('Planner number must be 10 digits');gid('f-pwa').focus();return null;}
+  if(swa && swa.length!==10){toast('Supervisor number must be 10 digits');gid('f-swa').focus();return null;}
+  return {planner_name:gid('f-pname').value.trim(),planner_wa:pwa,sup_name:gid('f-sname').value.trim(),sup_wa:swa};
+}
 
 // ---- NON-ALCOHOLIC TOGGLE ----
 let nonAlc=true;
@@ -899,7 +976,7 @@ window.setNonAlc=function(v){
 };
 
 window.clearForm=function(){
-  ['f-client','f-event','f-date','f-venue','f-cwa','f-owa','f-pin','f-guests'].forEach(id=>{const e=gid(id);if(e)e.value='';});
+  ['f-client','f-event','f-date','f-venue','f-cwa','f-owa','f-pin','f-guests','f-pname','f-pwa','f-sname','f-swa'].forEach(id=>{const e=gid(id);if(e)e.value='';});
   gid('f-date').value=new Date().toISOString().split('T')[0];
   window.setNonAlc(true);
   clearMenu();
@@ -917,6 +994,7 @@ window.createNewEvent=function(){
   const owa=gid('f-owa').value.replace(/\D/g,'').slice(-10);
   if(cwa.length!==10){toast('Enter valid 10-digit Client Number');gid('f-cwa').focus();return;}
   if(owa.length!==10){toast('Enter valid 10-digit Bartender WhatsApp');gid('f-owa').focus();return;}
+  const extra=readExtra(); if(!extra) return;
   const pin=(gid('f-pin').value.trim()||'2580').toString();
   const ev={
     id:genId(client),client_name:client,event_name:evName,event_date:date,
@@ -928,6 +1006,7 @@ window.createNewEvent=function(){
     menu_img:menuImg||null,
     log:[{msg:'Event created',time:nowISO()}],created_at:nowISO()
   };
+  Object.keys(extra).forEach(k=>{ if(extra[k]) ev[k]=extra[k]; });
   saveEvent(ev);showModal(ev,'new');window.clearForm();toast('Event created!');
 };
 
@@ -935,7 +1014,7 @@ window.createNewEvent=function(){
 // Super Admin + City Admin (own city). Locked once status is live/closed.
 // Event ID, PIN and links never change, so links already shared keep working.
 let editEvId=null;
-const EDIT_FIELDS=[['client_name','Client'],['event_name','Event'],['event_date','Date'],['city','City'],['guests','Guests'],['venue','Venue location'],['client_wa','Client number'],['owner_wa','Bartender number'],['non_alc','Mixers / soft drinks']];
+const EDIT_FIELDS=[['client_name','Client'],['event_name','Event'],['event_date','Date'],['city','City'],['guests','Guests'],['venue','Venue location'],['client_wa','Client number'],['owner_wa','Bartender number'],['non_alc','Mixers / soft drinks'],['planner_name','Planner name'],['planner_wa','Planner number'],['sup_name','Supervisor name'],['sup_wa','Supervisor number']];
 function canEdit(ev){return !!ev&&(ev.status||'setup')==='setup'&&(isSuper()||(ME&&ev.city===ME.city));}
 function setEditUI(on,ev){
   gid('form-lbl').textContent=on?'Edit Event':'Create New Event';
@@ -966,6 +1045,9 @@ window.editEvt=function(id){
   gid('f-venue').value=ev.venue||'';
   gid('f-cwa').value=digits10(ev.client_wa);
   gid('f-owa').value=digits10(ev.owner_wa);
+  gid('f-pname').value=ev.planner_name||''; gid('f-pwa').value=digits10(ev.planner_wa);
+  gid('f-sname').value=ev.sup_name||''; gid('f-swa').value=digits10(ev.sup_wa);
+  updExtraContacts();
   gid('f-pin').value=ev.bartender_pin||'';
   window.setNonAlc(ev.non_alc!==false);
   setEditUI(true,ev); renderDateChips();
@@ -990,8 +1072,10 @@ function saveEvEdit(){
   const owa=gid('f-owa').value.replace(/\D/g,'').slice(-10);
   if(cwa.length!==10){toast('Enter valid 10-digit Client Number');gid('f-cwa').focus();return;}
   if(owa.length!==10){toast('Enter valid 10-digit Bartender WhatsApp');gid('f-owa').focus();return;}
+  const extra=readExtra(); if(!extra) return;
   const nv={client_name:client,event_name:evName,event_date:date,city:gid('f-city').value,
     guests:gid('f-guests').value.trim(),venue:gid('f-venue').value.trim(),client_wa:cwa,owner_wa:owa,non_alc:nonAlc};
+  Object.assign(nv,extra);
   const norm=v=>v==null?'':String(v);
   const changes=EDIT_FIELDS.filter(([k])=>norm(old[k])!==norm(nv[k])).map(([k,l])=>({k,l,from:old[k]==null?'':old[k],to:nv[k]}));
   if(!changes.length){toast('No changes made');return;}
@@ -1016,6 +1100,7 @@ function showModal(ev,mode){
   gid('modal-pin').textContent=ev.bartender_pin;
   gid('modal-bar-url').textContent=barLink(ev.id);
   gid('modal-cust-url').textContent=custLink(ev.id);
+  renderSendPanel();
   gid('modal').classList.add('open');
 }
 window.showModalById=function(id){const ev=EVENTS.find(e=>e.id===id);if(ev)showModal(ev);}
@@ -1141,18 +1226,25 @@ window.menuLink=menuLink;
 function buildWorkbook(evList){
   const wb=XLSX.utils.book_new();
   // Sheet 1 — Events
-  const evRows=[['Event ID','Client Name','Event Name','Date','City','Venue','Guests','Non-Alcoholic from Rebelz','Status','PIN','Team Leader','No. of Bartenders','Bartender Names','Client Number','Bartender WhatsApp','Created']];
+  const hasXc=evList.some(ev=>ev.planner_wa||ev.sup_wa);   // extra columns only when used
+  const evRows=[['Event ID','Client Name','Event Name','Date','City','Venue','Guests','Non-Alcoholic from Rebelz','Status','PIN','Team Leader','No. of Bartenders','Bartender Names','Client Number','Bartender WhatsApp','Created'].concat(hasXc?['Planner','Planner Number','Supervisor','Supervisor Number']:[])];
   evList.forEach(ev=>{
     evRows.push([ev.id,ev.client_name||'',ev.event_name||'',ev.event_date||'',ev.city||'',ev.venue||'',ev.guests||'',ev.non_alc?'Yes':'No',ev.status||'',ev.bartender_pin||'',
       ev.team?ev.team.leader:'',ev.team?ev.team.count:'',ev.team?(ev.team.members||[]).join(', '):'',
-      ev.client_wa?'+91 '+ev.client_wa:'',ev.owner_wa?'+91 '+ev.owner_wa:'',ev.created_at?ev.created_at.slice(0,10):'']);
+      ev.client_wa?'+91 '+ev.client_wa:'',ev.owner_wa?'+91 '+ev.owner_wa:'',ev.created_at?ev.created_at.slice(0,10):''].concat(hasXc?[ev.planner_name||'',ev.planner_wa?'+91 '+ev.planner_wa:'',ev.sup_name||'',ev.sup_wa?'+91 '+ev.sup_wa:'']:[]));
   });
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(evRows),'Events');
   // Sheet 2 — Feedback
-  const fbRows=[['Event ID','Event Name','Client','Client Number','Overall','Bartender','Cocktails','Book Again','Tags','Comment','Submitted By']];
+  // "Given By" column appears only when the export has planner feedback,
+  // so cities without the feature see the same sheet as before.
+  const hasPl=evList.some(ev=>plannerFb[ev.id]);
+  const fbRows=[['Event ID','Event Name','Client','Client Number','Overall','Bartender','Cocktails','Book Again','Tags','Comment','Submitted By'].concat(hasPl?['Given By']:[])];
+  const fbRow=(ev,fb,num,by)=>[ev.id,ev.event_name||'',ev.client_name||'',num?'+91 '+num:'',fb.overall||'',fb.bartender||'',fb.cocktails||'',fb.book_again?'Yes':'No',(fb.tags||[]).join(', '),fb.comment||'',fb.name||'Guest'].concat(hasPl?[by]:[]);
   evList.forEach(ev=>{
     const fb=feedbackData[ev.id];
-    if(fb)fbRows.push([ev.id,ev.event_name||'',ev.client_name||'',ev.client_wa?'+91 '+ev.client_wa:'',fb.overall||'',fb.bartender||'',fb.cocktails||'',fb.book_again?'Yes':'No',(fb.tags||[]).join(', '),fb.comment||'',fb.name||'Guest']);
+    if(fb)fbRows.push(fbRow(ev,fb,ev.client_wa,'Client'));
+    const pf=plannerFb[ev.id];
+    if(pf)fbRows.push(fbRow(ev,pf,ev.planner_wa,'Planner'));
   });
   XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(fbRows),'Feedback');
   // Sheet 3 — Consumption (simple)
