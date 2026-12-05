@@ -383,6 +383,32 @@ select.inp{background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.
 </div>
 
 <!-- MAIN PANEL -->
+<!-- SUPERVISOR (link …&role=sup) — view only + Send Correction. Never edits. -->
+<div class="screen" id="scr-sup">
+  <div class="hdr">
+    <div class="hdr-main"><img class="hdr-logo" src="rebelz%20bartending%20logo.png"/><div><div class="hdr-brand">Rebelz <span>Bartending</span></div><div class="hdr-tag">✦ Think of Party, Think of Us ✦</div></div></div>
+    <div class="hdr-sub"><div class="page-label">🧭 Supervisor View · read only</div><div style="font-size:10px;color:var(--grn);font-family:var(--fm)" id="sup-status">—</div></div>
+  </div>
+  <div class="scroll-body">
+    <div class="card">
+      <div style="font-family:var(--fh);font-size:20px;font-weight:700;color:var(--gold2)" id="sup-name">—</div>
+      <div style="font-size:11px;color:var(--t3);font-family:var(--fm);margin-top:4px;line-height:1.7" id="sup-meta">—</div>
+    </div>
+    <div class="card"><div class="card-title">Send Correction to Senior Bartender</div>
+      <textarea class="inp" id="sup-msg" rows="3" placeholder="e.g. Blenders Pride shows 6 consumed — I counted 5. Please check." style="resize:vertical"></textarea>
+      <button class="btn btn-gold" style="margin-top:10px" onclick="sendCorrection()">📨 Send Correction</button>
+      <div id="sup-corr"></div>
+    </div>
+    <div class="card"><div class="card-title">Team</div><div id="sup-team" style="font-size:12px;color:var(--t2);line-height:1.8"></div></div>
+    <div class="card"><div class="card-title">Stock — live</div><div id="sup-metrics" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px"></div><div id="sup-stock"></div></div>
+    <div class="card"><div class="card-title">Photos</div><div id="sup-photos" style="font-size:12px;color:var(--t2)"></div></div>
+    <div class="card"><div class="card-title">Recent Activity</div><div id="sup-log"></div></div>
+  </div>
+</div>
+
+<!-- CORRECTION POP-UP on the senior bartender's screen -->
+<div id="corr-pop" style="display:none;position:fixed;left:10px;right:10px;bottom:16px;z-index:500;background:#2a1636;border:2px solid var(--gold);border-radius:18px;padding:14px;box-shadow:0 10px 40px #000a;max-height:60vh;overflow-y:auto"></div>
+
 <div class="screen" id="scr-panel">
   <div class="hdr">
     <div class="hdr-main"><img class="hdr-logo" src="rebelz%20bartending%20logo.png"/><div><div class="hdr-brand">Rebelz <span>Bartending</span></div><div class="hdr-tag">✦ Think of Party, Think of Us ✦</div></div></div>
@@ -597,7 +623,79 @@ function fmtDate(d){try{return d?new Date(d+'T00:00').toLocaleDateString('en-IN'
 function getRem(it){return Math.max(0,it.qty-(it.used||0));}
 function getSt(it){const r=getRem(it);if(r===0)return 'empty';return(r/it.qty)<=0.25?'low':'ok';}
 function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.remove('active'));gid(id).classList.add('active');}
-function saveToFirebase(){if(!curEv||!evId)return;set(ref(db,'events/'+evId),curEv);}
+function saveToFirebase(){if(!curEv||!evId||SUP)return;set(ref(db,'events/'+evId),curEv);}
+
+// ===== SUPERVISOR MODE (feature: tlMode — Option A) =====
+// Supervisor link (…&role=sup) is ALWAYS read only: it can never save the
+// event. Corrections go to corrections/<evId>, outside the event, so the
+// senior bartender's saves can never wipe them.
+const SUP=new URLSearchParams(window.location.search).get('role')==='sup';
+let FEAT={}, corrections={}, corrOn=false;
+function feat(key,city){const f=FEAT[key];if(f&&typeof f[city]==='boolean')return f[city];return city==='Vijayawada';}
+function supOn(){return !!curEv&&feat('tlMode',curEv.city||'Others');}
+function escS(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function listenCorrections(){
+  if(corrOn||!evId) return; corrOn=true;
+  onValue(ref(db,'corrections/'+evId),snap=>{corrections=snap.val()||{}; if(SUP) renderSupCorr(); else renderCorrPop();},()=>{});
+}
+function showSup(){
+  showScreen('scr-sup'); renderSup(); listenCorrections();
+}
+function renderSup(){
+  const ev=curEv; if(!ev) return;
+  const st=ev.status||'setup';
+  gid('sup-status').textContent=st==='live'?'● LIVE':st==='closed'?'✓ CLOSED':'Setting up';
+  gid('sup-name').textContent=ev.event_name||'—';
+  gid('sup-meta').textContent=(ev.client_name||'')+' · '+fmtDate(ev.event_date)+' · '+(ev.city||'')+(ev.guests?' · '+ev.guests+' guests':'')+(ev.sup_name?' · Supervisor: '+ev.sup_name:'');
+  const t=ev.team;
+  gid('sup-team').innerHTML=t&&t.leader?`<b style="color:var(--gold2)">Team Leader:</b> ${escS(t.leader)}<br/><b style="color:var(--gold2)">${t.count||0} bartender${t.count==1?'':'s'}:</b> ${escS((t.members||[]).join(', '))}`:'Team not added yet';
+  const stock=Array.isArray(ev.stock)?ev.stock:Object.values(ev.stock||{});
+  const tot=stock.reduce((a,i)=>a+(i.qty||0),0), used=stock.reduce((a,i)=>a+(i.used||0),0);
+  const box=(l,v,c)=>`<div class="metric"><div style="font-size:20px;font-weight:800;color:${c}">${v}</div><div style="font-size:9px;color:var(--t3);font-family:var(--fm);text-transform:uppercase">${l}</div></div>`;
+  gid('sup-metrics').innerHTML=box('Given',tot,'var(--gold2)')+box('Consumed',used,'var(--amb)')+box('Left',Math.max(0,tot-used),'var(--grn)');
+  gid('sup-stock').innerHTML=stock.length?stock.map(it=>{const r=Math.max(0,(it.qty||0)-(it.used||0));
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:0.5px solid var(--b1)">
+      <div><div style="font-size:13px;color:var(--t1);font-weight:600">${escS(it.name)}</div><div style="font-size:10px;color:var(--t3);font-family:var(--fm)">${escS(it.cat||'')} · given ${it.qty||0}${it.restocked?' (+'+it.restocked+' added)':''} · used ${it.used||0}</div></div>
+      <div style="font-size:18px;font-weight:800;color:${r===0?'var(--red)':'var(--grn)'}">${r}</div></div>`;}).join('')
+    :'<div style="font-size:12px;color:var(--t3)">Opening stock not entered yet</div>';
+  const ph=ev.photos||{}, cnt=x=>(Array.isArray(x)?x:Object.values(x||{})).filter(Boolean).length;
+  gid('sup-photos').innerHTML=`Opening: <b>${cnt(ph.opening)}</b> of 2 &nbsp;·&nbsp; Closing: <b>${cnt(ph.closing)}</b> of 3`;
+  const log=Array.isArray(ev.log)?ev.log:Object.values(ev.log||{});
+  gid('sup-log').innerHTML=log.length?log.slice(0,25).map(l=>`<div class="log-item"><span style="color:var(--t2);flex:1">${escS(l.msg)}</span><span style="color:var(--t3);font-family:var(--fm);font-size:9px;flex-shrink:0">${fmtDT(l.time)}</span></div>`).join('')
+    :'<div style="font-size:11px;color:var(--t3)">No activity yet</div>';
+}
+function corrList(){return Object.entries(corrections).map(([k,v])=>Object.assign({k},v)).sort((a,b)=>(b.at||'').localeCompare(a.at||''));}
+function renderSupCorr(){
+  const l=corrList();
+  gid('sup-corr').innerHTML=l.length?'<div style="margin-top:12px">'+l.map(c=>`<div style="padding:8px 10px;border-radius:10px;margin-bottom:6px;border:1px solid ${c.done?'var(--grn)':'var(--amb)'}">
+    <div style="font-size:12px;color:var(--t1)">${escS(c.msg)}</div>
+    <div style="font-size:10px;color:var(--t3);font-family:var(--fm);margin-top:3px">${fmtDT(c.at)} · ${c.done?'✅ Fixed by bartender '+fmtDT(c.done_at):'⏳ Waiting for bartender'}</div></div>`).join('')+'</div>':'';
+}
+window.sendCorrection=function(){
+  const m=gid('sup-msg').value.trim();
+  if(!m){toast('Type the correction first');return;}
+  const k=Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+  set(ref(db,'corrections/'+evId+'/'+k),{msg:m,by:(curEv&&curEv.sup_name)||'Supervisor',at:nowISO(),done:false})
+    .then(()=>{gid('sup-msg').value='';toast('Sent to senior bartender ✓');})
+    .catch(()=>toast('Not sent — check connection / Firebase rules'));
+};
+function renderCorrPop(){
+  const pend=corrList().filter(c=>!c.done);
+  const pop=gid('corr-pop');
+  if(!pend.length||!curEv||!curEv._loggedIn){pop.style.display='none';return;}
+  pop.innerHTML=`<div style="font-size:11px;font-weight:800;color:var(--gold2);font-family:var(--fm);letter-spacing:.06em;margin-bottom:8px">🧭 CORRECTION FROM SUPERVISOR</div>`+
+    pend.map(c=>`<div style="background:#ffffff0d;border-radius:12px;padding:10px;margin-bottom:8px">
+      <div style="font-size:14px;color:#fff;line-height:1.5">${escS(c.msg)}</div>
+      <div style="font-size:10px;color:var(--t3);font-family:var(--fm);margin:4px 0 8px">${escS(c.by||'Supervisor')} · ${fmtDT(c.at)}</div>
+      <button class="btn btn-grn" style="margin:0;padding:10px" onclick="corrDone('${c.k}')">✓ Fixed</button></div>`).join('');
+  pop.style.display='';
+}
+window.corrDone=function(k){
+  const c=corrections[k]; if(!c) return;
+  update(ref(db,'corrections/'+evId+'/'+k),{done:true,done_at:nowISO()}).catch(()=>toast('Not saved — check connection'));
+  addLog('Supervisor correction fixed: '+String(c.msg).slice(0,60));
+  toast('Marked fixed ✓');
+};
 
 const params=new URLSearchParams(window.location.search);
 evId=params.get('ev');
@@ -606,12 +704,14 @@ evId=params.get('ev');
 // (needed so the locked database allows this page to read/write).
 function initEvent(){
   if(!evId){showScreen('scr-error');return;}
+  onValue(ref(db,'features'),snap=>{FEAT=snap.val()||{}; if(curEv&&curEv._loggedIn&&!SUP&&supOn()) listenCorrections();},()=>{});
   onValue(ref(db,'events/'+evId),(snap)=>{
     const data=snap.val();
     if(!data){showScreen('scr-error');return;}
     if(!curEv){
       curEv=data;
       gid('login-ev-label').textContent=evId;
+      if(SUP){const pl=document.querySelector('#scr-login .page-label');if(pl)pl.textContent='🧭 Supervisor View';}
       gid('login-ev-name').textContent=data.event_name;
       gid('login-ev-date').textContent=data.client_name+' · '+fmtDate(data.event_date)+(data.guests?' · '+data.guests+' guests':'');
       showScreen('scr-login');
@@ -621,6 +721,7 @@ function initEvent(){
     } else {
       const wasLoggedIn=curEv._loggedIn;
       curEv=data;curEv._loggedIn=wasLoggedIn;
+      if(SUP){ if(wasLoggedIn) renderSup(); return; }
       if(wasLoggedIn&&curEv.stock_confirmed){renderCards();renderLog();renderSupplies();}
       if(wasLoggedIn&&gid('scr-setup').classList.contains('active')) renderIndentCard('setup');
       if(wasLoggedIn&&gid('scr-menu').classList.contains('active')) renderMenuScreen();
@@ -649,6 +750,8 @@ function doLogin(){
   if(curEv.bartender_pin.toString()!==pin.toString()){err.textContent='Wrong PIN. Try again.';err.style.display='block';return;}
   curEv._loggedIn=true;waLog=[];
   try{localStorage.setItem('rbz_pin_'+evId,pin.toString());}catch(e){}
+  if(SUP){showSup();toast('Supervisor view 🧭');return;}
+  if(supOn()) listenCorrections();
   if(curEv.stock_confirmed)showPanel();
   else if(curEv.menu_img&&!(curEv.menu_reviewed&&curEv.menu_reviewed.at))showMenu();          // menu card first (only if admin attached one)
   else if(curEv.team&&curEv.team.leader)showSetup();
