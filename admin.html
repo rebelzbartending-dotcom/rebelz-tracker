@@ -926,7 +926,7 @@ window.waShare=function(type){
 // ===== SEND MESSAGES PANEL (feature: sendPanel) =====
 // Supervisor button stays hidden until the bartender page supports
 // supervisor mode (Step 2) — otherwise he would get full bartender control.
-const SUP_PAGE_READY=false;
+const SUP_PAGE_READY=true;
 function renderSendPanel(){
   const ev=modalEv; if(!ev) return;
   const on=feat('sendPanel',ev.city||'Others');
@@ -937,7 +937,7 @@ function renderSendPanel(){
   const rows=[['cust','👤 Client',ev.client_name,ev.client_wa]];
   if(ev.planner_wa) rows.push(['planner','🗂️ Planner / Caterer',ev.planner_name,ev.planner_wa]);
   rows.push(['bar','🍸 Senior Bartender','',ev.owner_wa]);
-  if(ev.sup_wa) rows.push(['sup','🧭 Supervisor',ev.sup_name,ev.sup_wa]);
+  if(ev.sup_wa&&feat('tlMode',ev.city||'Others')) rows.push(['sup','🧭 Supervisor',ev.sup_name,ev.sup_wa]);
   gid('send-list').innerHTML=rows.map(([t,lbl,nm,wa])=>{
     const s=sent[t], wait=(t==='sup'&&!SUP_PAGE_READY);
     return `<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;border:1px solid ${s?'var(--grn)':'var(--b2)'};background:${s?'#c6f43210':'var(--s2)'}">
