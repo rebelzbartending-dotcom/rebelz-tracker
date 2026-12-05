@@ -393,6 +393,13 @@ const fmtTime=t=>{try{return new Date(t).toLocaleTimeString('en-IN',{hour:'numer
 const show=(id,on)=>gid(id).classList.toggle('hide',!on);
 
 // ---------- feedback ----------
+// Planner link (…&who=planner) saves feedback separately, so it never
+// replaces the client's. Only where Super Admin switched on "plannerFeedback".
+const WHO=new URLSearchParams(location.search).get('who')==='planner'?'planner':'client';
+let FEAT={}, evCity='';
+function feat(key,city){const f=FEAT[key];if(f&&typeof f[city]==='boolean')return f[city];return city==='Vijayawada';}
+function isPlanner(){return WHO==='planner'&&!!evCity&&feat('plannerFeedback',evCity);}
+function fbKey(){return 'fb_done_'+(isPlanner()?'planner_':'')+evId;}
 const ratings={overall:0,bartender:0,cocktails:0};
 let bookAgain=null;
 ['overall','bartender','cocktails'].forEach(k=>{
@@ -407,8 +414,9 @@ window.submitFb=function(){
   const fb={overall:ratings.overall,bartender:ratings.bartender,cocktails:ratings.cocktails,
     tags:[...document.querySelectorAll('.fb-tag.on')].map(t=>t.textContent.trim()),book_again:bookAgain,
     comment:gid('fb-comment').value.trim(),name:gid('fb-name').value.trim()||'Guest',submitted_at:new Date().toISOString()};
-  if(evId) set(ref(db,'feedback/'+evId),fb);
-  localStorage.setItem('fb_done_'+evId,'1');
+  if(isPlanner()) fb.given_by='Planner';
+  if(evId) set(ref(db,(isPlanner()?'feedback_planner/':'feedback/')+evId),fb);
+  localStorage.setItem(fbKey(),'1');
   show('fb-form',false); show('fb-done',true); show('c-rate',false);
 };
 window.goRate=()=>gid('c-fb-wrap').scrollIntoView({behavior:'smooth',block:'start'});
@@ -420,8 +428,10 @@ const evId=new URLSearchParams(location.search).get('ev');
 function fail(){show('v-loading',false);show('v-main',false);show('v-error',true);}
 function initEvent(){
   if(!evId){fail();return;}
+  onValue(ref(db,'features'),snap=>{FEAT=snap.val()||{};},()=>{});
   onValue(ref(db,'events/'+evId),snap=>{
     const ev=snap.val();
+    if(ev) evCity=ev.city||'Others';
     show('v-loading',false);
     if(!ev){fail();return;}
     show('v-error',false); show('v-main',true);
@@ -564,8 +574,8 @@ function render(ev){
 
   // Feedback after closing
   show('c-fb-wrap',st==='closed');
-  show('c-rate',st==='closed'&&!localStorage.getItem('fb_done_'+evId));
-  if(st==='closed'&&localStorage.getItem('fb_done_'+evId)){show('fb-form',false);show('fb-done',true);}
+  show('c-rate',st==='closed'&&!localStorage.getItem(fbKey()));
+  if(st==='closed'&&localStorage.getItem(fbKey())){show('fb-form',false);show('fb-done',true);}
 }
 </script>
 </body>
